@@ -1,0 +1,227 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  extensions = [vector]
+}
+
+// RSS feed configurations
+model Source {
+  id                   String    @id @default(uuid()) @db.Uuid
+  name                 String    @db.VarChar(255)
+  url                  String    @unique
+  sourceType           String    @default("rss") @map("source_type") @db.VarChar(50)
+  category             String?   @db.VarChar(100)
+  isActive             Boolean   @default(true) @map("is_active")
+  fetchIntervalMinutes Int       @default(15) @map("fetch_interval_minutes")
+  lastFetchedAt        DateTime? @map("last_fetched_at") @db.Timestamptz
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt            DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  articles Article[]
+
+  @@map("sources")
+}
+
+// Individual news items with embeddings
+model Article {
+  id             String    @id @default(uuid()) @db.Uuid
+  sourceId       String    @map("source_id") @db.Uuid
+  externalId     String?   @map("external_id") @db.VarChar(500)
+  url            String
+  urlHash        String    @unique @map("url_hash") @db.VarChar(64)
+  title          String
+  snippet        String?
+  author         String?   @db.VarChar(255)
+  publisher      String?   @db.VarChar(255)
+  publishedAt    DateTime? @map("published_at") @db.Timestamptz
+  fetchedAt      DateTime  @default(now()) @map("fetched_at") @db.Timestamptz
+  embeddingModel String?   @map("embedding_model") @db.VarChar(50)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  // Note: embedding vector column managed via raw SQL (Prisma doesn't support vector type directly)
+  // Use $queryRaw for vector operations
+
+  source        Source         @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  storyArticles StoryArticle[]
+
+  @@index([publishedAt(sort: Desc)], name: "idx_articles_published_at")
+  @@index([sourceId], name: "idx_articles_source_id")
+  @@index([fetchedAt(sort: Desc)], name: "idx_articles_fetched_at")
+  @@map("articles")
+}
+
+// Clustered article groups with summaries
+model Story {
+  id                   String    @id @default(uuid()) @db.Uuid
+  canonicalHeadline    String    @map("canonical_headline")
+  canonicalArticleId   String?   @map("canonical_article_id") @db.Uuid
+
+  // Summary fields
+  whatHappened         String?   @map("what_happened")
+  directImplications   Json?     @map("direct_implications") @db.JsonB
+  openQuestions        Json?     @map("open_questions") @db.JsonB
+  confidence           String?   @db.VarChar(20)
+  confidenceRationale  String?   @map("confidence_rationale")
+  tags                 Json?     @db.JsonB
+
+  // Scoring
+  globalImportanceScore Float    @default(0.5) @map("global_importance_score")
+  articleCount          Int      @default(0) @map("article_count")
+
+  // Note: centroid vector and cluster_radius managed via raw SQL
+
+  // Clustering metadata
+  clusterRadius        Float?    @map("cluster_radius")
+
+  // Timestamps
+  firstArticleAt       DateTime? @map("first_article_at") @db.Timestamptz
+  lastArticleAt        DateTime? @map("last_article_at") @db.Timestamptz
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt            DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  // Status
+  status               String    @default("active") @db.VarChar(20)
+
+  storyArticles      StoryArticle[]
+  notificationEvents NotificationEvent[]
+
+  @@index([updatedAt(sort: Desc)], name: "idx_stories_updated_at")
+  @@index([lastArticleAt(sort: Desc)], name: "idx_stories_last_article_at")
+  @@index([status], name: "idx_stories_status")
+  @@index([globalImportanceScore(sort: Desc)], name: "idx_stories_importance")
+  @@map("stories")
+}
+
+// Story-Article join table
+model StoryArticle {
+  id              String   @id @default(uuid()) @db.Uuid
+  storyId         String   @map("story_id") @db.Uuid
+  articleId       String   @map("article_id") @db.Uuid
+  similarityScore Float?   @map("similarity_score")
+  addedAt         DateTime @default(now()) @map("added_at") @db.Timestamptz
+
+  story   Story   @relation(fields: [storyId], references: [id], onDelete: Cascade)
+  article Article @relation(fields: [articleId], references: [id], onDelete: Cascade)
+
+  @@unique([storyId, articleId])
+  @@index([storyId], name: "idx_story_articles_story_id")
+  @@index([articleId], name: "idx_story_articles_article_id")
+  @@map("story_articles")
+}
+
+// Users
+model User {
+  id          String   @id @default(uuid()) @db.Uuid
+  appleUserId String?  @unique @map("apple_user_id") @db.VarChar(255)
+  email       String?  @db.VarChar(255)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  interests          UserInterest[]
+  settings           UserSettings?
+  deviceTokens       DeviceToken[]
+  notificationEvents NotificationEvent[]
+  feedbackEvents     FeedbackEvent[]
+
+  @@map("users")
+}
+
+// User interests (topics/entities they follow)
+model UserInterest {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  interestType String   @map("interest_type") @db.VarChar(50)
+  value        String   @db.VarChar(255)
+  weight       Float    @default(1.0)
+  isMuted      Boolean  @default(false) @map("is_muted")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, interestType, value])
+  @@index([userId], name: "idx_user_interests_user_id")
+  @@index([interestType, value], name: "idx_user_interests_type_value")
+  @@map("user_interests")
+}
+
+// User settings
+model UserSettings {
+  id              String   @id @default(uuid()) @db.Uuid
+  userId          String   @unique @map("user_id") @db.Uuid
+  impactThreshold String   @default("important") @map("impact_threshold") @db.VarChar(20)
+  depth           String   @default("bullets") @db.VarChar(20)
+  tone            String   @default("neutral") @db.VarChar(20)
+  cadence         String   @default("instant") @db.VarChar(20)
+  quietHoursStart DateTime? @map("quiet_hours_start") @db.Time
+  quietHoursEnd   DateTime? @map("quiet_hours_end") @db.Time
+  maxPushesPerDay Int      @default(10) @map("max_pushes_per_day")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_settings")
+}
+
+// Device tokens for push notifications
+model DeviceToken {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  token     String   @unique
+  platform  String   @default("ios") @db.VarChar(20)
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  user               User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  notificationEvents NotificationEvent[]
+
+  @@map("device_tokens")
+}
+
+// Notification events (audit log)
+model NotificationEvent {
+  id            String    @id @default(uuid()) @db.Uuid
+  userId        String    @map("user_id") @db.Uuid
+  storyId       String    @map("story_id") @db.Uuid
+  deviceTokenId String?   @map("device_token_id") @db.Uuid
+  bucket        String    @db.VarChar(20)
+  status        String    @default("pending") @db.VarChar(20)
+  globalScore   Float?    @map("global_score")
+  personalScore Float?    @map("personal_score")
+  finalScore    Float?    @map("final_score")
+  sentAt        DateTime? @map("sent_at") @db.Timestamptz
+  errorMessage  String?   @map("error_message")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  story       Story        @relation(fields: [storyId], references: [id], onDelete: Cascade)
+  deviceToken DeviceToken? @relation(fields: [deviceTokenId], references: [id])
+
+  @@index([userId], name: "idx_notification_events_user_id")
+  @@index([userId, createdAt(sort: Desc)], name: "idx_notification_events_user_created")
+  @@index([storyId], name: "idx_notification_events_story_id")
+  @@map("notification_events")
+}
+
+// Feedback events
+model FeedbackEvent {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  storyId      String?  @map("story_id") @db.Uuid
+  feedbackType String   @map("feedback_type") @db.VarChar(50)
+  targetType   String?  @map("target_type") @db.VarChar(50)
+  targetValue  String?  @map("target_value") @db.VarChar(255)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId], name: "idx_feedback_events_user_id")
+  @@map("feedback_events")
+}
