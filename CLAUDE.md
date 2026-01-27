@@ -62,6 +62,7 @@ CREATE EXTENSION IF NOT EXISTS vector;
 - Keep messages short and descriptive
 - Commit after completing logical units of work
 - Don't batch unrelated changes
+- No co-authored-by lines
 
 ## Environment Variables
 
