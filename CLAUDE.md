@@ -56,13 +56,24 @@ Enable extension on new databases:
 CREATE EXTENSION IF NOT EXISTS vector;
 ```
 
+## Workflow Notes
+
+- Check in with user for external tasks (AWS setup, Apple Developer, etc.)
+- Let user know when they can run in Xcode to see progress
+- Explain changes before committing, wait for approval
+
 ## Git Conventions
 
+Commit messages:
 - Use conventional commits: `feat:`, `fix:`, `chore:`, `docs:`
-- Keep messages short and descriptive
-- Commit after completing logical units of work
-- Don't batch unrelated changes
+- Keep messages short, no explanations in commit body
 - No co-authored-by lines
+
+Workflow:
+1. Implement changes
+2. Before committing, explain in chat: what changed, why, new patterns, where to look, alternatives considered
+3. Check in with user before proceeding
+4. Commit with clean conventional message
 
 ## Environment Variables
 

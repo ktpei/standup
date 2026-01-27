@@ -12,6 +12,9 @@ build/
 .env.local
 .env.*.local
 
+# Claude Code (local only)
+CLAUDE.md
+
 # IDE
 .idea/
 .vscode/
